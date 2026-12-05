@@ -177,9 +177,6 @@ impl Z2mBackend {
 
         let link_device = Device::zigbee_resource_link(apidev.ieee_address.as_u64());
 
-        self.map.insert(name.to_owned(), link_device);
-        self.rmap.insert(link_device, name.to_owned());
-
         let link_zbc = ZigbeeConnectivity::zigbee_resource_link(apidev.ieee_address.as_u64());
 
         // missing services:
@@ -196,6 +193,12 @@ impl Z2mBackend {
         let Some(button_device) = Z2mButtonData::from_model_id(model_id) else {
             return Ok(None);
         };
+
+        // Only map the topic once we know the device is supported. Otherwise,
+        // state updates for unsupported switches would be routed to a resource
+        // that was never created, instead of being silently ignored.
+        self.map.insert(name.to_owned(), link_device);
+        self.rmap.insert(link_device, name.to_owned());
 
         for button in &button_device.buttons {
             let link_button = Button::resource_link(apidev.ieee_address.as_u64(), &button.name);

@@ -87,7 +87,7 @@ impl Z2mBackend {
 
         if let Some(device_topic) = msg.topic.strip_suffix("/action") {
             let Some(ref link) = self.map.get(device_topic).copied() else {
-                if !self.ignore.contains(&msg.topic) {
+                if !self.ignore.contains(device_topic) {
                     log::warn!(
                         "[{}] Action on unknown topic {} {}",
                         self.name,
