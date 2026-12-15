@@ -580,10 +580,15 @@ pub struct LightEffects {
 impl LightEffects {
     #[must_use]
     pub fn all() -> Self {
+        Self::with_values(&LightEffect::ALL)
+    }
+
+    #[must_use]
+    pub fn with_values(values: &[LightEffect]) -> Self {
         Self {
-            status_values: Vec::from(LightEffect::ALL),
+            status_values: values.to_vec(),
             status: LightEffect::NoEffect,
-            effect_values: Vec::from(LightEffect::ALL),
+            effect_values: values.to_vec(),
         }
     }
 }
@@ -597,13 +602,18 @@ pub struct LightEffectsV2 {
 impl LightEffectsV2 {
     #[must_use]
     pub fn all() -> Self {
+        Self::with_values(&LightEffect::ALL)
+    }
+
+    #[must_use]
+    pub fn with_values(values: &[LightEffect]) -> Self {
         Self {
             action: LightEffectValues {
-                effect_values: Vec::from(LightEffect::ALL),
+                effect_values: values.to_vec(),
             },
             status: LightEffectStatus {
                 effect: LightEffect::NoEffect,
-                effect_values: Vec::from(LightEffect::ALL),
+                effect_values: values.to_vec(),
                 parameters: None,
             },
         }
@@ -704,6 +714,22 @@ pub struct LightTimedEffects {
     pub status_values: Vec<LightTimedEffect>,
     pub status: LightTimedEffect,
     pub effect_values: Vec<LightTimedEffect>,
+}
+
+impl LightTimedEffects {
+    #[must_use]
+    pub fn all() -> Self {
+        Self::with_values(&LightTimedEffect::ALL)
+    }
+
+    #[must_use]
+    pub fn with_values(values: &[LightTimedEffect]) -> Self {
+        Self {
+            status_values: values.to_vec(),
+            status: LightTimedEffect::NoEffect,
+            effect_values: values.to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]

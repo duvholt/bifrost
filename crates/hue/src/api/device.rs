@@ -106,6 +106,8 @@ pub struct DeviceProductData {
 
 impl DeviceProductData {
     pub const SIGNIFY_MANUFACTURER_NAME: &'static str = "Signify Netherlands B.V.";
+    /// The name of Signify before 2018, which some Hue lights still report
+    pub const PHILIPS_MANUFACTURER_NAME: &'static str = "Philips";
 
     #[must_use]
     pub fn hue_bridge_v2(version: &SwVersion) -> Self {

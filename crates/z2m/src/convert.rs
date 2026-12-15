@@ -169,7 +169,11 @@ impl ExtractDeviceProductData for DeviceProductData {
                 .map(|p| p.manufacturer_name)
                 .or(dev.manufacturer.as_deref()),
         );
-        let certified = manufacturer_name == Self::SIGNIFY_MANUFACTURER_NAME;
+        let certified = [
+            Self::SIGNIFY_MANUFACTURER_NAME,
+            Self::PHILIPS_MANUFACTURER_NAME,
+        ]
+        .contains(&manufacturer_name.as_str());
         let software_version = dev
             .software_build_id
             .as_deref()
