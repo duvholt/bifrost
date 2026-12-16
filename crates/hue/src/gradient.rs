@@ -293,12 +293,53 @@ pub const GRADIENT_929004610402: &GradientProductData = &GradientProductData {
     // Although it has 18 possible segments, it's not possible to specify more than 9 colors in the zigbee message.
 };
 
+// A real Hue bridge lists three channels for a lone Signe, at (-0.4, 0.8, -0.4), (-0.4, 0.8, 0.0)
+// and (-0.4, 0.8, 0.4), and groups the segments 0-1, 2-4 and 5-6 into them. Bifrost makes a
+// channel for each segment, so each segment gets the position of the channel of its group.
+const POSITIONS_SIGNE: &[Position] = &[
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: -0.4,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: -0.4,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: 0.0,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: 0.0,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: 0.0,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: 0.4,
+    },
+    Position {
+        x: -0.4,
+        y: 0.8,
+        z: 0.4,
+    },
+];
+
 // Hue Signe gradient floor lamp (915005987201, 915005987601).
 // Pixel count, points capable and segments were read from the Hue CLIP API of a real Hue bridge,
 // from a 915005987601 on lamp software 1.163.5. The same values are assumed for 915005987201,
 // which was not measured.
 // The lamp has 10 pixels, which the bridge groups into 7 entertainment segments.
-// The channel positions are the same placeholders as for the other multi-segment lights.
+// The channel positions are those of a real Hue bridge (see POSITIONS_SIGNE).
 // A Hue bridge does not let the user change how a Signe is oriented.
 pub const GRADIENT_SIGNE: GradientProductData = GradientProductData {
     pixel_count: 10,
@@ -308,7 +349,7 @@ pub const GRADIENT_SIGNE: GradientProductData = GradientProductData {
         configurable: false,
     },
     points_capable: 5,
-    entertainment_channel_positions: POSITIONS_929004610402,
+    entertainment_channel_positions: POSITIONS_SIGNE,
     entertainment_segments: &[
         EntertainmentSegment {
             start: 0,

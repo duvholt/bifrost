@@ -180,6 +180,21 @@ mod tests {
             .collect()
     }
 
+    // Channels are made from the segments, with a position each
+    #[test]
+    fn every_gradient_segment_has_a_channel_position() {
+        for (model, data) in super::PRODUCT_DATA.iter() {
+            let Some(gradient) = &data.gradient else {
+                continue;
+            };
+            assert!(
+                gradient.entertainment_channel_positions.len()
+                    >= gradient.entertainment_segments.len(),
+                "{model}"
+            );
+        }
+    }
+
     #[test]
     fn segments_cover_all_pixels_without_overlap() {
         for model in ["LCX003", "915005987201", "915005987601"] {
