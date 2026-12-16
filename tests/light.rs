@@ -10,12 +10,15 @@ use hue::api::{
     OrientationType, RType, ResourceLink, Stub,
 };
 use hue::xy::XY;
+use hue::zigbee::HueZigbeeUpdate;
 #[cfg(test)]
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::common::fixture::{self, FixtureDevice, FixtureGroup, Z2mFixture, Z2mGroupFixture};
+use crate::common::fixture::{
+    self, FixtureDevice, FixtureGroup, Z2mDeviceFixture, Z2mFixture, Z2mGroupFixture,
+};
 use crate::common::{TestBridge, TestResult};
 
 pub mod common;
@@ -48,6 +51,11 @@ const HUE_PLAY_GRADIENT_LIGHTSTRIP: FixtureDevice = FixtureDevice {
 const MISC_DIMMER_LIGHT: FixtureDevice = FixtureDevice {
     id: 6,
     friendly_name: "misc_dimmer_light",
+};
+
+const HUE_PLAY_LIGHTBAR: FixtureDevice = FixtureDevice {
+    id: 7,
+    friendly_name: "hue_play_lightbar",
 };
 
 const LIVING_ROOM_GROUP: FixtureGroup = FixtureGroup {
@@ -368,6 +376,50 @@ async fn turn_on_light() -> TestResult<()> {
             ..baseline
         }
     );
+    Ok(())
+}
+
+/// A Hue play lightbar. A real Hue bridge lists no effects for it, and Z2M reports
+/// its manufacturer as "Philips".
+fn hue_play_lightbar() -> Z2mDeviceFixture {
+    let mut device = fixture::hue::flux_lightstrip(&HUE_PLAY_LIGHTBAR).with_state(json!({
+        "state": "OFF",
+        "brightness": 127
+    }));
+    device.bridge_device["model_id"] = json!("LCT024");
+    device.bridge_device["manufacturer"] = json!("Philips");
+    device
+}
+
+/// Hue lights are updated with the Hue-specific command, also if they offer no
+/// effects.
+#[tokio::test]
+async fn a_hue_light_without_effects_is_updated_with_the_hue_command() -> TestResult<()> {
+    let lightbar = hue_play_lightbar();
+    let group = Z2mGroupFixture::new(&LIVING_ROOM_GROUP).with_member(&lightbar);
+    let mut test = TestBridge::start(
+        Z2mFixture::new()
+            .with_device(lightbar)
+            .with_group(group)
+            .into_state(),
+    )
+    .await?;
+    let light = test.wait_for_light(HUE_PLAY_LIGHTBAR).await?;
+    let baseline = test.hue_client.get_light(&light).await?;
+    assert!(baseline.effects.is_none());
+    let mut z2m_requests = test.z2m.subscribe_requests();
+
+    test.hue_client
+        .put_light(&light, &json!({"on": {"on": true}}))
+        .await?;
+    z2m_requests
+        .expect_hue_command(
+            &light,
+            // the default transition of 400 ms is 4 steps of 100 ms
+            HueZigbeeUpdate::new().with_on_off(true).with_fade_speed(4),
+        )
+        .await?;
+
     Ok(())
 }
 
