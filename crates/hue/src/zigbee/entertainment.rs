@@ -79,6 +79,11 @@ impl HueEntFrameLightRecord {
     }
 
     #[must_use]
+    pub const fn addr(&self) -> u16 {
+        self.addr
+    }
+
+    #[must_use]
     pub const fn brightness(&self) -> u16 {
         self.brightness >> 5
     }

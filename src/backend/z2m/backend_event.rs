@@ -649,13 +649,18 @@ impl Z2mBackend {
 
         let mut chans = ent.channels.clone();
 
-        let mut addrs: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+        // for each light, the address that each of its segments (by index) listens to
+        let mut segment_addrs: BTreeMap<String, BTreeMap<u16, u16>> = BTreeMap::new();
         let mut channels: BTreeMap<u8, (u16, LightRecordMode)> = BTreeMap::new();
         let mut targets = vec![];
         chans.sort_by_key(|c| c.channel_id);
 
         log::trace!("[{}] Resolving entertainment channels", self.name);
         for chan in chans {
+            // All segments of a channel share the address of the first one, so
+            // that a single light record sets the color of all of them
+            let mut chan_addr = None;
+
             for member in &chan.members {
                 let ent: &Entertainment = lock.get(&member.service)?;
                 let light_id = ent
@@ -670,23 +675,28 @@ impl Z2mBackend {
                     .get(topic)
                     .ok_or(HueError::NotFound(member.service.rid))?;
 
-                let segment_addr = dev.network_address + member.index;
+                let addr = *chan_addr.get_or_insert(dev.network_address + member.index);
 
-                addrs
+                segment_addrs
                     .entry(dev.friendly_name.clone())
                     .or_default()
-                    .push(segment_addr);
+                    .insert(member.index, addr);
 
                 let mode = if ent.segments.as_ref().map_or(0, |s| s.segments.len()) > 1 {
                     LightRecordMode::Segment
                 } else {
                     LightRecordMode::Device
                 };
-                channels.insert(u8::try_from(chan.channel_id)?, (segment_addr, mode));
+                channels.insert(u8::try_from(chan.channel_id)?, (addr, mode));
 
                 targets.push(topic);
             }
         }
+        // the segment mapping of a light lists the addresses in segment order
+        let addrs: BTreeMap<String, Vec<u16>> = segment_addrs
+            .into_iter()
+            .map(|(name, addrs)| (name, addrs.into_values().collect()))
+            .collect();
         log::debug!("Entertainment addresses: {addrs:04x?}");
         drop(lock);
 
