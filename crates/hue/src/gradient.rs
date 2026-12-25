@@ -1,4 +1,5 @@
 use crate::api::{EntertainmentSegment, OrderType, OrientationType, Position};
+use crate::binning::SegmentBinning;
 
 /// How the Hue app may orient the content of a gradient light
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct GradientProductData {
     pub points_capable: u32,
     pub entertainment_channel_positions: &'static [Position],
     pub entertainment_segments: &'static [EntertainmentSegment],
+    pub segment_binning: SegmentBinning,
 }
 
 // These hardcoded channel positions are likely used by all light strips made for TVs
@@ -106,6 +108,7 @@ pub const GRADIENT_LCX001: GradientProductData = GradientProductData {
             length: 2,
         },
     ],
+    segment_binning: SegmentBinning::PerSegment,
 };
 
 // Obtained VIA Hue CLIP API, the LCX001 Position Data is reused as the two strips are identical at this time
@@ -144,6 +147,7 @@ pub const GRADIENT_LCX002: GradientProductData = GradientProductData {
             length: 2,
         },
     ],
+    segment_binning: SegmentBinning::PerSegment,
 };
 
 // Pixel count and segment layout were read from the Hue CLIP API of a real Hue bridge, with the
@@ -188,6 +192,7 @@ pub const GRADIENT_LCX003: GradientProductData = GradientProductData {
             length: 2,
         },
     ],
+    segment_binning: SegmentBinning::PerSegment,
 };
 
 // These values are just guessed based on chrivers' commit 35e66660c8fa1e39242583e0443745ad0a8d96c3
@@ -226,6 +231,7 @@ pub const GRADIENT_LCX005: GradientProductData = GradientProductData {
             length: 1,
         },
     ],
+    segment_binning: SegmentBinning::PerSegment,
 };
 
 // These hardcoded channel positions are likely used by all light strips made for monitors
@@ -287,6 +293,7 @@ pub const GRADIENT_929004610402: &GradientProductData = &GradientProductData {
             length: 6,
         },
     ],
+    segment_binning: SegmentBinning::PerSegment,
     // other hardware info:
     // 929004610402 is the 3m-long Hue Flux strip light, which has 18 cuttable parts that seem to be the smallest addressable physical unit.
     // Each cuttable part contains 6 groups of SMD LEDs.
@@ -294,8 +301,9 @@ pub const GRADIENT_929004610402: &GradientProductData = &GradientProductData {
 };
 
 // A real Hue bridge lists three channels for a lone Signe, at (-0.4, 0.8, -0.4), (-0.4, 0.8, 0.0)
-// and (-0.4, 0.8, 0.4), and groups the segments 0-1, 2-4 and 5-6 into them. Bifrost makes a
-// channel for each segment, so each segment gets the position of the channel of its group.
+// and (-0.4, 0.8, 0.4), and groups the segments 0-1, 2-4 and 5-6 into them. Each segment has the
+// position of the channel of its group here. This is used when the placement of the lamp is not
+// known, or when segment binning is turned off.
 const POSITIONS_SIGNE: &[Position] = &[
     Position {
         x: -0.4,
@@ -380,6 +388,7 @@ pub const GRADIENT_SIGNE: GradientProductData = GradientProductData {
             length: 1,
         },
     ],
+    segment_binning: SegmentBinning::RoomThirds,
 };
 
 // hardcoded channel positions likely used by all other multi-segment light strips

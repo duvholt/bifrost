@@ -2,6 +2,7 @@
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 
 pub mod api;
+pub mod binning;
 pub mod clamp;
 pub mod colorspace;
 pub mod colortemp;
