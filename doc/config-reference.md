@@ -22,6 +22,30 @@ bifrost:
   # (this might require pairing the Hue App again)
   cert_file: "cert.pem"
 
+  # Entertainment mode ("Hue Sync") segment binning [optional!]
+  #
+  # Some multi-segment lights are grouped into fewer entertainment channels by
+  # a real Hue bridge, depending on where the light is placed in the
+  # entertainment area. Bifrost does the same for the lights where this has
+  # been measured, which currently is only the Hue Signe gradient floor lamp:
+  #
+  # - In the front or middle of the room, it gets up to 3 channels (bottom,
+  #   middle and top).
+  # - In the back of the room, the whole lamp is 1 channel.
+  #
+  # Fewer channels mean less Zigbee traffic while streaming.
+  #
+  # Set this to false to get a channel for every segment, at fixed positions
+  # that do not depend on where the light is placed.
+  #
+  # This is applied when an entertainment area is created, or when the
+  # placement of its lights is saved. Areas saved earlier keep the channels they
+  # have until then. Clients such as HyperHDR or LedFx may have to be set up
+  # again when the number of channels changes.
+  #
+  # Defaults to true
+  entertainment_segment_binning: true
+
 # Bridge section
 #
 # Settings for hue bridge emulation

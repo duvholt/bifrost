@@ -16,3 +16,18 @@ pub fn parse(filename: &Utf8Path) -> Result<AppConfig, ConfigError> {
 
     settings.try_deserialize()
 }
+
+#[cfg(test)]
+mod tests {
+    use camino::Utf8Path;
+
+    use super::parse;
+
+    #[test]
+    fn segment_binning_is_on_unless_configured() {
+        let example = concat!(env!("CARGO_MANIFEST_DIR"), "/config.example.yaml");
+        let config = parse(Utf8Path::new(example)).unwrap();
+
+        assert!(config.bifrost.entertainment_segment_binning);
+    }
+}
