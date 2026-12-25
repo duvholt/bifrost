@@ -1,6 +1,8 @@
 use bifrost_api::backend::BackendRequest;
+use hue::binning::{SegmentBinning, room_thirds};
 use hue::devicedb::gradient_product_data;
 use hue::error::HueError;
+use hue::gradient::GradientProductData;
 use serde_json::Value;
 use uuid::{Uuid, uuid};
 
@@ -11,7 +13,7 @@ use hue::api::{
     EntertainmentConfigurationStatus, EntertainmentConfigurationStreamMembers,
     EntertainmentConfigurationStreamProxy, EntertainmentConfigurationStreamProxyMode,
     EntertainmentConfigurationStreamProxyUpdate, EntertainmentConfigurationUpdate, Light,
-    LightMode, RType, Resource, ResourceLink,
+    LightMode, Position, RType, Resource, ResourceLink,
 };
 
 use crate::error::ApiResult;
@@ -34,7 +36,8 @@ pub async fn post_resource(state: &AppState, req: Value) -> ApiV2Result {
             .collect(),
     };
 
-    let channels = make_channels(&lock, &locations.service_locations)?;
+    let segment_binning = state.config().bifrost.entertainment_segment_binning;
+    let channels = make_channels(&lock, &locations.service_locations, segment_binning)?;
     let light_services = make_services(&lock, &locations.service_locations)?;
 
     let auto_node = find_bridge_entertainment(&lock)?;
@@ -77,13 +80,55 @@ pub async fn post_resource(state: &AppState, req: Value) -> ApiV2Result {
     V2Reply::ok(rlink)
 }
 
+/// A position in the entertainment area, and the light segments that are there
+type PositionedMembers = (Position, Vec<EntertainmentConfigurationStreamMembers>);
+
+/// Positions of the `count` segments of a multi-segment light
+///
+/// `placement` holds the points given by the Hue app for the light. If these
+/// don't include a start and an end point, the fixed positions are used.
+fn segment_positions(
+    gradient: &GradientProductData,
+    binning: SegmentBinning,
+    placement: &[Position],
+    count: u16,
+) -> Vec<Position> {
+    match (binning, placement) {
+        (SegmentBinning::RoomThirds, [start, .., end]) => Position::spread(start, end, count)
+            .iter()
+            .map(room_thirds)
+            .collect(),
+        _ => gradient
+            .entertainment_channel_positions
+            .iter()
+            .cycle()
+            .take(usize::from(count))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Merge everything that is at the same position, in order of first appearance
+fn merge_by_position(segments: Vec<PositionedMembers>) -> Vec<PositionedMembers> {
+    let mut merged: Vec<PositionedMembers> = vec![];
+
+    for (position, members) in segments {
+        match merged.iter_mut().find(|(pos, _)| *pos == position) {
+            Some((_, existing)) => existing.extend(members),
+            None => merged.push((position, members)),
+        }
+    }
+
+    merged
+}
+
 fn make_channels(
     lock: &Resources,
     locations: &[EntertainmentConfigurationServiceLocations],
+    segment_binning: bool,
 ) -> ApiResult<Vec<EntertainmentConfigurationChannels>> {
-    let mut channels: Vec<EntertainmentConfigurationChannels> = vec![];
+    let mut channels: Vec<PositionedMembers> = vec![];
 
-    let mut channel_id = 0;
     for location in locations {
         let Some(pos) = location.positions.first() else {
             continue;
@@ -93,37 +138,51 @@ fn make_channels(
         let device = lock.get::<Device>(&ent.owner)?;
 
         let gradient = gradient_product_data(&device.product_data.model_id);
+        let binning = if segment_binning {
+            gradient.segment_binning
+        } else {
+            SegmentBinning::PerSegment
+        };
 
-        let positions = gradient.entertainment_channel_positions;
-        if let Some(segs) = &ent.segments {
-            if segs.segments.len() > 1 {
-                for index in 0..segs.segments.len() {
-                    channels.push(EntertainmentConfigurationChannels {
-                        channel_id,
-                        position: positions[index % positions.len()].clone(),
-                        members: vec![EntertainmentConfigurationStreamMembers {
-                            service: location.service,
-                            index: u16::try_from(index)?,
-                        }],
-                    });
-                    channel_id += 1;
-                }
-                continue;
-            }
-        }
+        let count = ent.segments.as_ref().map_or(1, |segs| segs.segments.len());
+        let positions = if count > 1 {
+            segment_positions(
+                &gradient,
+                binning,
+                &location.positions,
+                u16::try_from(count)?,
+            )
+        } else {
+            vec![pos.clone()]
+        };
 
-        channels.push(EntertainmentConfigurationChannels {
-            channel_id,
-            position: pos.clone(),
-            members: vec![EntertainmentConfigurationStreamMembers {
-                service: location.service,
-                index: 0,
-            }],
+        let segments = (0..)
+            .zip(positions)
+            .map(|(index, position)| {
+                let member = EntertainmentConfigurationStreamMembers {
+                    service: location.service,
+                    index,
+                };
+                (position, vec![member])
+            })
+            .collect();
+
+        channels.extend(match binning {
+            SegmentBinning::PerSegment => segments,
+            SegmentBinning::RoomThirds => merge_by_position(segments),
         });
-        channel_id += 1;
     }
 
-    Ok(channels)
+    Ok((0..)
+        .zip(channels)
+        .map(
+            |(channel_id, (position, members))| EntertainmentConfigurationChannels {
+                channel_id,
+                position,
+                members,
+            },
+        )
+        .collect())
 }
 
 fn make_services(
@@ -196,7 +255,8 @@ pub async fn put_resource_id(state: &AppState, rlink: ResourceLink, put: Value) 
                 .map(Into::into)
                 .collect(),
         };
-        channels = make_channels(&lock, &newlocs.service_locations)?;
+        let segment_binning = state.config().bifrost.entertainment_segment_binning;
+        channels = make_channels(&lock, &newlocs.service_locations, segment_binning)?;
         light_services = make_services(&lock, &newlocs.service_locations)?;
         locations = Some(newlocs);
     }
