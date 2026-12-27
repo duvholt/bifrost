@@ -374,21 +374,20 @@ async fn moving_a_signe_up_regroups_its_segments() -> TestResult<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn segments_of_a_channel_share_one_light_record() -> TestResult<()> {
-    let mut bridge = TestBridge::start(gradient_lights()).await?;
-    let placement = standing(1.0, 1.0, DEFAULT_HEIGHT);
-    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+/// Stream one frame to an area with the given number of channels
+///
+/// Returns the address of each segment of the light, and the addresses of the
+/// light records in the frame.
+async fn stream_frame(
+    bridge: &TestBridge,
+    area: ResourceLink,
+    channel_count: u8,
+) -> TestResult<(Vec<u16>, Vec<u16>)> {
     let mut requests = bridge.z2m.subscribe_requests();
-
-    send_action(&bridge, area, "start").await?;
+    send_action(bridge, area, "start").await?;
 
     let mapping = next_entertainment_command(&mut requests, Stream::CMD_SEGMENT_MAP).await?;
-    let (bottom, middle, top) = (0x20, 0x22, 0x25);
-    assert_eq!(
-        HueEntSegmentConfig::parse(&mapping)?.members,
-        [bottom, bottom, middle, middle, middle, top, top]
-    );
+    let mapping = HueEntSegmentConfig::parse(&mapping)?.members;
 
     // frames that come too soon after the backend was started are dropped, to
     // stay within its frame rate
@@ -399,17 +398,62 @@ async fn segments_of_a_channel_share_one_light_record() -> TestResult<()> {
         g: 0,
         b: 0,
     };
-    let frame = (0..3).map(|channel| Rgb16V2 { channel, rgb }).collect();
+    let frame = (0..channel_count)
+        .map(|channel| Rgb16V2 { channel, rgb })
+        .collect();
     bridge
         .send_entertainment_frame(HueStreamLightsV2::Rgb(frame))
         .await?;
 
     let frame = next_entertainment_command(&mut requests, Stream::CMD_FRAME).await?;
-    let addresses: Vec<u16> = HueEntFrame::parse(&frame)?
+    let records = HueEntFrame::parse(&frame)?
         .blks
         .iter()
         .map(HueEntFrameLightRecord::addr)
         .collect();
-    assert_eq!(addresses, [bottom, middle, top]);
+    Ok((mapping, records))
+}
+
+#[tokio::test]
+async fn segments_of_a_channel_share_one_light_record() -> TestResult<()> {
+    let mut bridge = TestBridge::start(gradient_lights()).await?;
+    let placement = standing(1.0, 1.0, DEFAULT_HEIGHT);
+    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+
+    let (mapping, records) = stream_frame(&bridge, area, 3).await?;
+
+    let (bottom, middle, top) = (0x20, 0x22, 0x25);
+    assert_eq!(mapping, [bottom, bottom, middle, middle, middle, top, top]);
+    assert_eq!(records, [bottom, middle, top]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn signe_in_the_back_is_streamed_as_one_light_record() -> TestResult<()> {
+    let mut bridge = TestBridge::start(gradient_lights()).await?;
+    let placement = standing(1.0, -1.0, DEFAULT_HEIGHT);
+    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+
+    let (mapping, records) = stream_frame(&bridge, area, 1).await?;
+
+    assert_eq!(mapping, [0x20; 7]);
+    assert_eq!(records, [0x20]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_segment_has_its_own_light_record_without_binning() -> TestResult<()> {
+    let mut bridge = TestBridge::start_with_config(gradient_lights(), |config| {
+        config.bifrost.entertainment_segment_binning = false;
+    })
+    .await?;
+    let placement = standing(1.0, 1.0, DEFAULT_HEIGHT);
+    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+
+    let (mapping, records) = stream_frame(&bridge, area, 7).await?;
+
+    let expected: Vec<u16> = (0x20..0x27).collect();
+    assert_eq!(mapping, expected);
+    assert_eq!(records, expected);
     Ok(())
 }
