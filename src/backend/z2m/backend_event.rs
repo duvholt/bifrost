@@ -658,7 +658,8 @@ impl Z2mBackend {
         log::trace!("[{}] Resolving entertainment channels", self.name);
         for chan in chans {
             // All segments of a channel share the address of the first one, so
-            // that a single light record sets the color of all of them
+            // that a single light record sets the color of all of them. This
+            // expects the segments of a channel to belong to the same light.
             let mut chan_addr = None;
 
             for member in &chan.members {

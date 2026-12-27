@@ -86,7 +86,9 @@ type PositionedMembers = (Position, Vec<EntertainmentConfigurationStreamMembers>
 /// Positions of the `count` segments of a multi-segment light
 ///
 /// `placement` holds the points given by the Hue app for the light. If these
-/// don't include a start and an end point, the fixed positions are used.
+/// don't include a start and an end point, the fixed positions are used. Those
+/// of a binned light repeat the position of each group, so its segments are
+/// still merged into channels.
 fn segment_positions(
     gradient: &GradientProductData,
     binning: SegmentBinning,
