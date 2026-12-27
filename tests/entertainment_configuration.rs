@@ -208,6 +208,23 @@ async fn channels(
         .collect())
 }
 
+/// Save a new placement for the lights of an area, like the Hue app does
+async fn move_lights(
+    bridge: &mut TestBridge,
+    area: ResourceLink,
+    lights: &[(FixtureDevice, Vec<Position>)],
+) -> TestResult<()> {
+    let locations = service_locations(bridge, lights).await?;
+    bridge
+        .hue_client
+        .put(
+            &format!("/clip/v2/resource/entertainment_configuration/{}", area.rid),
+            &json!({ "locations": locations }),
+        )
+        .await?;
+    Ok(())
+}
+
 async fn segments(bridge: &TestBridge, area: ResourceLink) -> TestResult<Vec<Vec<u16>>> {
     let channels = channels(bridge, area).await?;
     Ok(channels.into_iter().map(|(_, segments)| segments).collect())
@@ -255,13 +272,17 @@ async fn signe_segments_are_grouped_by_height() -> TestResult<()> {
 #[tokio::test]
 async fn signe_in_the_back_is_one_channel() -> TestResult<()> {
     let mut bridge = TestBridge::start(gradient_lights()).await?;
-    let placement = standing(-0.974, -1.0, DEFAULT_HEIGHT);
-    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
 
-    assert_eq!(
-        channels(&bridge, area).await?,
-        [(Position::new(-0.8, -0.8, 0.0), vec![0, 1, 2, 3, 4, 5, 6])]
-    );
+    // the height makes no difference in the back of the room
+    for height in [DEFAULT_HEIGHT, (-0.54, 1.0), (-1.0, 0.54)] {
+        let placement = standing(-0.974, -1.0, height);
+        let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+
+        assert_eq!(
+            channels(&bridge, area).await?,
+            [(Position::new(-0.8, -0.8, 0.0), vec![0, 1, 2, 3, 4, 5, 6])]
+        );
+    }
     Ok(())
 }
 
@@ -329,12 +350,27 @@ async fn channels_only_change_when_the_placement_is_saved() -> TestResult<()> {
     assert_eq!(channels(&bridge, area).await?.len(), 3);
 
     let back = standing(1.0, -1.0, DEFAULT_HEIGHT);
-    let locations = service_locations(&mut bridge, &[(SIGNE, back)]).await?;
-    bridge
-        .hue_client
-        .put(&path, &json!({ "locations": locations }))
-        .await?;
+    move_lights(&mut bridge, area, &[(SIGNE, back)]).await?;
     assert_eq!(channels(&bridge, area).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn moving_a_signe_up_regroups_its_segments() -> TestResult<()> {
+    let mut bridge = TestBridge::start(gradient_lights()).await?;
+    let placement = standing(1.0, 1.0, DEFAULT_HEIGHT);
+    let area = create_area(&mut bridge, &[(SIGNE, placement)]).await?;
+    assert_eq!(
+        segments(&bridge, area).await?,
+        [vec![0, 1], vec![2, 3, 4], vec![5, 6]]
+    );
+
+    let higher = standing(1.0, 1.0, (-0.54, 1.0));
+    move_lights(&mut bridge, area, &[(SIGNE, higher)]).await?;
+    assert_eq!(
+        segments(&bridge, area).await?,
+        [vec![0], vec![1, 2, 3], vec![4, 5, 6]]
+    );
     Ok(())
 }
 
