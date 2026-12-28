@@ -1,9 +1,12 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures::{SinkExt, Stream};
 use hue::zigbee::{HueZigbeeUpdate, ZigbeeMessage};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use z2m::api::{DeviceRead, DeviceRemove, GroupAdd, GroupMemberChange, GroupRemove, PermitJoin};
@@ -12,7 +15,19 @@ use z2m::update::DeviceUpdate;
 use z2m::{api::RawMessage, request::Z2mRequest};
 
 use crate::backend::z2m::zclcommand::hue_zclcommand;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
+
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn send_frame<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+    frame: Message,
+) -> ApiResult<()> {
+    timeout(WRITE_TIMEOUT, socket.send(frame))
+        .await
+        .map_err(|_| ApiError::Z2mWriteTimeout)??;
+    Ok(())
+}
 
 pub struct Z2mWebSocket {
     pub name: String,
@@ -80,8 +95,7 @@ impl Z2mWebSocket {
             log::debug!("[{}] Sending {json}", self.name);
         }
 
-        let msg = Message::text(json);
-        Ok(self.socket.send(msg).await?)
+        send_frame(&mut self.socket, Message::text(json)).await
     }
 
     pub async fn send_scene_store(&mut self, topic: &str, name: &str, id: u32) -> ApiResult<()> {
@@ -209,5 +223,25 @@ where
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         WebSocketStream::poll_next(Pin::new(&mut self.socket), cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::duplex;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn blocked_write_times_out() {
+        // The peer stays open but cannot buffer a complete frame.
+        let (client, _peer) = duplex(1);
+        let mut socket = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let write = send_frame(&mut socket, Message::text("test"));
+        let result = timeout(WRITE_TIMEOUT * 2, write)
+            .await
+            .expect("write remained blocked past its deadline");
+        assert!(matches!(result, Err(ApiError::Z2mWriteTimeout)));
     }
 }
