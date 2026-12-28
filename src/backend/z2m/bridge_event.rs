@@ -437,9 +437,15 @@ impl Z2mBackend {
     }
 
     pub async fn handle_bridge_event(&mut self, pkt: tungstenite::Message) -> ApiResult<()> {
-        let tungstenite::Message::Text(txt) = pkt else {
-            log::error!("[{}] Received non-text message on websocket :(", self.name);
-            return Err(ApiError::UnexpectedZ2mReply(pkt));
+        let txt = match pkt {
+            tungstenite::Message::Text(txt) => txt,
+            // Keepalive frames are part of the websocket protocol. Tungstenite
+            // answers pings on its own, so there is nothing to do here.
+            tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_) => return Ok(()),
+            pkt => {
+                log::error!("[{}] Received non-text message on websocket :(", self.name);
+                return Err(ApiError::UnexpectedZ2mReply(pkt));
+            }
         };
 
         let raw_msg = serde_json::from_str::<RawMessage>(&txt);
