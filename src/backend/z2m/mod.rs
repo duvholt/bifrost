@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures::StreamExt;
 use native_tls::TlsConnector;
 use svc::error::SvcError;
 use svc::template::ServiceTemplate;
@@ -159,8 +158,8 @@ impl Z2mBackend {
                 },
 
                 // all bridge event handling implemented in backend::z2m::bridge_event
-                pkt = socket.next() => {
-                    self.handle_bridge_event(pkt.ok_or(ApiError::UnexpectedZ2mEof)??).await?;
+                text = socket.recv() => {
+                    self.handle_bridge_event(&text?).await?;
                 },
 
                 Some((topic, message)) = self.message_rx.recv() => {

@@ -1,13 +1,11 @@
-use std::pin::Pin;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
-use futures::{SinkExt, Stream};
+use futures::{SinkExt, StreamExt};
 use hue::zigbee::{HueZigbeeUpdate, ZigbeeMessage};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use z2m::api::{DeviceRead, DeviceRemove, GroupAdd, GroupMemberChange, GroupRemove, PermitJoin};
 use z2m::request::Z2mPayload;
@@ -31,12 +29,27 @@ async fn send_frame<S: AsyncRead + AsyncWrite + Unpin>(
 
 pub struct Z2mWebSocket {
     pub name: String,
-    pub socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
 
 impl Z2mWebSocket {
     pub const fn new(name: String, socket: WebSocketStream<MaybeTlsStream<TcpStream>>) -> Self {
         Self { name, socket }
+    }
+
+    pub(super) async fn recv(&mut self) -> ApiResult<Utf8Bytes> {
+        while let Some(frame) = self.socket.next().await {
+            match frame? {
+                Message::Text(text) => return Ok(text),
+                // Keepalive frames are part of the websocket protocol. Tungstenite
+                // answers pings on its own, so there is nothing to do here.
+                Message::Ping(_) | Message::Pong(_) => {}
+                other @ (Message::Binary(_) | Message::Close(_) | Message::Frame(_)) => {
+                    return Err(ApiError::UnexpectedZ2mReply(other));
+                }
+            }
+        }
+        Err(ApiError::UnexpectedZ2mEof)
     }
 
     pub async fn send(&mut self, topic: &str, payload: &Z2mRequest<'_>) -> ApiResult<()> {
@@ -212,17 +225,6 @@ impl Z2mWebSocket {
         let z2mreq = Z2mRequest::DeviceRemove(DeviceRemove { id });
 
         self.send("", &z2mreq).await
-    }
-}
-
-impl Stream for Z2mWebSocket
-where
-    Self: Unpin,
-{
-    type Item = Result<Message, tungstenite::Error>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        WebSocketStream::poll_next(Pin::new(&mut self.socket), cx)
     }
 }
 
