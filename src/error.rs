@@ -129,6 +129,12 @@ pub enum ApiError {
     SvcError(String),
 
     /* zigbee2mqtt errors */
+    #[error("Zigbee2MQTT WebSocket write timed out")]
+    Z2mWriteTimeout,
+
+    #[error("Zigbee2MQTT WebSocket heartbeat timed out")]
+    Z2mHeartbeatTimeout,
+
     #[error("Unexpected eof on z2m socket")]
     UnexpectedZ2mEof,
 

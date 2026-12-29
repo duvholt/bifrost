@@ -3,7 +3,6 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite;
 use uuid::Uuid;
 
 use hue::api::{
@@ -436,19 +435,8 @@ impl Z2mBackend {
         Ok(())
     }
 
-    pub async fn handle_bridge_event(&mut self, pkt: tungstenite::Message) -> ApiResult<()> {
-        let txt = match pkt {
-            tungstenite::Message::Text(txt) => txt,
-            // Keepalive frames are part of the websocket protocol. Tungstenite
-            // answers pings on its own, so there is nothing to do here.
-            tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_) => return Ok(()),
-            pkt => {
-                log::error!("[{}] Received non-text message on websocket :(", self.name);
-                return Err(ApiError::UnexpectedZ2mReply(pkt));
-            }
-        };
-
-        let raw_msg = serde_json::from_str::<RawMessage>(&txt);
+    pub async fn handle_bridge_event(&mut self, txt: &str) -> ApiResult<()> {
+        let raw_msg = serde_json::from_str::<RawMessage>(txt);
 
         log::trace!("[{}] Incoming z2m message: {txt}", self.name);
 
@@ -467,7 +455,7 @@ impl Z2mBackend {
             return self.handle_device_message(msg).await;
         }
 
-        match serde_json::from_str(&txt) {
+        match serde_json::from_str(txt) {
             Ok(bridge_msg) => self.handle_bridge_message(bridge_msg).await,
             Err(err) => {
                 match msg.topic.as_str() {

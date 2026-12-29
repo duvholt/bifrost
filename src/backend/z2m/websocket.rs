@@ -1,10 +1,12 @@
-use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::time::Duration;
 
-use futures::{SinkExt, Stream};
+use futures::future::OptionFuture;
+use futures::{SinkExt, StreamExt};
 use hue::zigbee::{HueZigbeeUpdate, ZigbeeMessage};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::{self, Message};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep_until, timeout};
+use tokio_tungstenite::tungstenite::{Bytes, Message, Utf8Bytes};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use z2m::api::{DeviceRead, DeviceRemove, GroupAdd, GroupMemberChange, GroupRemove, PermitJoin};
 use z2m::request::Z2mPayload;
@@ -12,16 +14,79 @@ use z2m::update::DeviceUpdate;
 use z2m::{api::RawMessage, request::Z2mRequest};
 
 use crate::backend::z2m::zclcommand::hue_zclcommand;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
+
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+const PONG_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn send_frame<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+    frame: Message,
+) -> ApiResult<()> {
+    timeout(WRITE_TIMEOUT, socket.send(frame))
+        .await
+        .map_err(|_| ApiError::Z2mWriteTimeout)??;
+    Ok(())
+}
 
 pub struct Z2mWebSocket {
     pub name: String,
-    pub socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    heartbeat: Interval,
+    ping_id: u64,
+    pong_deadline: Option<Instant>,
 }
 
 impl Z2mWebSocket {
-    pub const fn new(name: String, socket: WebSocketStream<MaybeTlsStream<TcpStream>>) -> Self {
-        Self { name, socket }
+    pub fn new(name: String, socket: WebSocketStream<MaybeTlsStream<TcpStream>>) -> Self {
+        let mut heartbeat = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        Self {
+            name,
+            socket,
+            heartbeat,
+            ping_id: 0,
+            pong_deadline: None,
+        }
+    }
+
+    pub(super) async fn recv(&mut self) -> ApiResult<Utf8Bytes> {
+        loop {
+            let frame = tokio::select! {
+                _ = self.heartbeat.tick(), if self.pong_deadline.is_none() => {
+                    self.send_ping().await?;
+                    continue;
+                }
+                Some(()) = OptionFuture::from(self.pong_deadline.map(sleep_until)) => {
+                    return Err(ApiError::Z2mHeartbeatTimeout);
+                }
+                frame = self.socket.next() => frame.ok_or(ApiError::UnexpectedZ2mEof)??,
+            };
+
+            match frame {
+                Message::Text(text) => return Ok(text),
+                // Keepalive frames are part of the websocket protocol. Tungstenite
+                // answers pings on its own, so there is nothing to do here.
+                Message::Ping(_) => {}
+                Message::Pong(payload) => {
+                    if payload.as_ref() == self.ping_id.to_be_bytes() {
+                        self.pong_deadline = None;
+                    }
+                }
+                other @ (Message::Binary(_) | Message::Close(_) | Message::Frame(_)) => {
+                    return Err(ApiError::UnexpectedZ2mReply(other));
+                }
+            }
+        }
+    }
+
+    async fn send_ping(&mut self) -> ApiResult<()> {
+        self.ping_id += 1;
+        let payload = Bytes::copy_from_slice(&self.ping_id.to_be_bytes());
+
+        self.pong_deadline = Some(Instant::now() + PONG_TIMEOUT);
+        send_frame(&mut self.socket, Message::Ping(payload)).await
     }
 
     pub async fn send(&mut self, topic: &str, payload: &Z2mRequest<'_>) -> ApiResult<()> {
@@ -80,8 +145,7 @@ impl Z2mWebSocket {
             log::debug!("[{}] Sending {json}", self.name);
         }
 
-        let msg = Message::text(json);
-        Ok(self.socket.send(msg).await?)
+        send_frame(&mut self.socket, Message::text(json)).await
     }
 
     pub async fn send_scene_store(&mut self, topic: &str, name: &str, id: u32) -> ApiResult<()> {
@@ -201,13 +265,22 @@ impl Z2mWebSocket {
     }
 }
 
-impl Stream for Z2mWebSocket
-where
-    Self: Unpin,
-{
-    type Item = Result<Message, tungstenite::Error>;
+#[cfg(test)]
+mod tests {
+    use tokio::io::duplex;
+    use tokio_tungstenite::tungstenite::protocol::Role;
 
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        WebSocketStream::poll_next(Pin::new(&mut self.socket), cx)
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn blocked_write_times_out() {
+        // The peer stays open but cannot buffer a complete frame.
+        let (client, _peer) = duplex(1);
+        let mut socket = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let write = send_frame(&mut socket, Message::text("test"));
+        let result = timeout(WRITE_TIMEOUT * 2, write)
+            .await
+            .expect("write remained blocked past its deadline");
+        assert!(matches!(result, Err(ApiError::Z2mWriteTimeout)));
     }
 }

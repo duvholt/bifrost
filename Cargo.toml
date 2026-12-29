@@ -144,7 +144,7 @@ rustls-pki-types = "1.16.0"
 [dev-dependencies]
 clap = { version = "4.6", features = ["derive"] }
 clap-stdin = "1.0.0"
-tokio = { version = "1.54.1", features = ["io-std"], default-features = false }
+tokio = { version = "1.54.1", features = ["io-std", "test-util"], default-features = false }
 json_diff_ng = { version = "0.6.0", default-features = false }
 packed_struct = "0.12.0"
 eventsource-stream = "0.2.3"
