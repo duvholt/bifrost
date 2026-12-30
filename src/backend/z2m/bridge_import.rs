@@ -499,9 +499,8 @@ impl LightRefresh {
         self.update_product_data(res, link_device, link_light)
     }
 
-    /// The product data, and the icon (the archetype) of the device and the
-    /// light. The icons move along only if both still are the one of the old
-    /// product data: if the user chose another icon for either, both are kept.
+    /// Update the product data, and the icons of the device and the light unless
+    /// the user changed either of them
     fn update_product_data(
         &self,
         res: &mut Resources,
@@ -510,21 +509,21 @@ impl LightRefresh {
     ) -> ApiResult<()> {
         let device = res.get::<Device>(link_device)?;
         let old_archetype = &device.product_data.product_archetype;
-        let follows = device.metadata.archetype == *old_archetype
+        let has_default_icon = device.metadata.archetype == *old_archetype
             && res.get::<Light>(link_light)?.metadata.archetype == *old_archetype;
 
         let archetype = &self.product_data.product_archetype;
-        if follows && archetype != old_archetype {
+        if has_default_icon && archetype != old_archetype {
             log::debug!("Updating the icon of {link_device:?} to {archetype:?}");
         }
 
         res.update::<Device>(&link_device.rid, |device| {
             device.product_data = self.product_data.clone();
-            if follows {
+            if has_default_icon {
                 device.metadata.archetype = archetype.clone();
             }
         })?;
-        if follows {
+        if has_default_icon {
             res.update::<Light>(&link_light.rid, |light| {
                 light.metadata.archetype = archetype.clone();
             })?;
