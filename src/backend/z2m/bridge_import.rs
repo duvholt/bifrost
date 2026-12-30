@@ -542,15 +542,9 @@ impl LightRefresh {
         Ok(())
     }
 
-    /// Which effects a light offers, which is what the Hue app lists (the style of
-    /// gradient lights is among them). Lights saved before they were known to be
-    /// Hue lights have none, and lights saved before the effects of a
-    /// model were known may have others than a real Hue bridge lists. The state
-    /// of an effect that is running is not compared: it is kept as long as the
-    /// effects are the same, and replaced with them when they are not.
-    /// A field of effects that is removed altogether is not announced with an
-    /// event, as the event only holds the fields that appear or change: the Hue
-    /// app sees it gone when it reads the light again.
+    /// Update the effects that the light offers. A running effect is kept if the
+    /// list of effects is unchanged. If a whole field is removed, no event is
+    /// sent for it, so the Hue app only notices when it reads the light again.
     fn update_effects(&self, res: &mut Resources, link_light: &ResourceLink) -> ApiResult<()> {
         let offered = OfferedEffects::new(
             self.effects.as_ref(),
