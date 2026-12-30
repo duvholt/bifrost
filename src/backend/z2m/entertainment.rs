@@ -23,39 +23,28 @@ pub struct EntStream {
     chunk_size: NonZeroUsize,
 }
 
-/// The most light records that fit in one Zigbee message, as measured with a
-/// sniffer: a message has to fit in a radio frame of 127 bytes, which leaves
-/// room for 10 records of 7 bytes after the header and security overhead.
-/// This is also the most that a real Hue bridge puts in one message, and the
-/// default chunk size.
+/// The most light records that fit in a 127-byte Zigbee radio frame. A real Hue
+/// bridge also sends at most 10 per message.
 const MAX_RECORDS_PER_MESSAGE: NonZeroUsize = NonZeroUsize::new(10).unwrap();
 
-/// The number of light records in each message of a frame of `records` records:
-/// the fewest messages of at most `chunk_size` records, with sizes as even as
-/// possible (e.g. 5 records with a chunk size of 4 become 3+2, not 4+1). A frame
-/// without records has no messages.
+/// Split `records` into as few messages as possible, with sizes as even as
+/// possible (e.g. 5 records with a chunk size of 4 become 3+2, not 4+1)
 fn message_sizes(records: usize, chunk_size: NonZeroUsize) -> impl Iterator<Item = usize> {
     let messages = records.div_ceil(chunk_size.get());
 
-    // Every message gets an equal share of the records, and the first few of
-    // them one more to use up the rest. (The division by `messages` never runs
-    // for a frame without records, as there are no messages then.)
+    // the first few messages get one extra record each, to use up the remainder
     (0..messages).map(move |message| records / messages + usize::from(message < records % messages))
 }
 
-/// The number of records in the largest message of a frame of `records` records
 fn largest_message(records: usize, chunk_size: NonZeroUsize) -> usize {
     // the first message is never smaller than the others
     message_sizes(records, chunk_size).next().unwrap_or(0)
 }
 
-/// Whether the messages of a frame of `records` records hold more records than
-/// fit in a Zigbee radio frame
 fn exceeds_message_limit(records: usize, chunk_size: NonZeroUsize) -> bool {
     largest_message(records, chunk_size) > MAX_RECORDS_PER_MESSAGE.get()
 }
 
-/// Split the records of a frame into the records of each message
 fn message_chunks<T>(items: &[T], chunk_size: NonZeroUsize) -> impl Iterator<Item = &[T]> {
     let mut rest = items;
 
@@ -132,11 +121,8 @@ impl EntStream {
         blks
     }
 
-    /// Log how the frames of this stream are sent as Zigbee messages, and warn
-    /// when the messages would be too big
-    ///
-    /// This is done when the stream starts, so it goes by a frame with a record
-    /// for every channel. A client may send frames with fewer records.
+    /// Log how a frame with all channels is split, and warn if the messages would
+    /// be too big
     fn log_message_plan(&self) {
         let records = self.channels.len();
         let messages = message_sizes(records, self.chunk_size).count();
@@ -146,8 +132,7 @@ impl EntStream {
             self.chunk_size,
         );
 
-        // Zigbee2MQTT rejects a message that is too long, and Bifrost does not
-        // see that, so without a hint the lights would just not react.
+        // Bifrost does not see when Zigbee2MQTT rejects a message as too long
         if exceeds_message_limit(records, self.chunk_size) {
             let largest = largest_message(records, self.chunk_size);
             log::warn!(
@@ -196,12 +181,8 @@ impl EntStream {
     ) -> ApiResult<()> {
         let blks = self.generate_frame(frame);
 
-        // A single Zigbee message has limited room for payload. Frames with
-        // many light records (e.g. multi-segment lamps such as the Hue Signe,
-        // or areas with several lights) can be rejected with MESSAGE_TOO_LONG,
-        // so frames with more records than the chunk size are sent as several
-        // messages, each with its own frame counter. A frame without records
-        // is not sent.
+        // Too many records in one message is rejected with MESSAGE_TOO_LONG, so
+        // large frames are sent as several messages
         for chunk in message_chunks(&blks, self.chunk_size) {
             let message = self.stream.frame(chunk.to_vec())?;
             z2mws
