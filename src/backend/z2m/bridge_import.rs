@@ -158,6 +158,10 @@ impl Z2mBackend {
             status: ZigbeeConnectivityStatus::Connected,
         };
 
+        let refresh = LightRefresh {
+            product_data: dev.product_data.clone(),
+        };
+
         let mut res = self.state.lock().await;
         res.aux_set(
             &link_light,
@@ -168,6 +172,12 @@ impl Z2mBackend {
         res.add(&link_enttm, Resource::Entertainment(enttm))?;
         res.add(&link_taurus, Resource::Taurus(taurus))?;
         res.add(&link_zigcon, Resource::ZigbeeConnectivity(zigcon))?;
+
+        // A light that an earlier run saved is kept as it is. Bring up to date what
+        // that run may have saved differently: the product data and the icon. The
+        // gradient segments and the other entertainment data stay as saved, as
+        // entertainment areas are built from them.
+        refresh.apply(&mut res, &link_device, &link_light)?;
         drop(res);
 
         Ok(())
@@ -467,6 +477,59 @@ impl Z2mBackend {
             }
         }
         Ok(None)
+    }
+}
+
+/// What this version derives for a light, which is used to bring up to date the
+/// product data and icon of a light that an earlier version saved.
+/// Nothing else is refreshed (see `add_light`).
+struct LightRefresh {
+    /// The product data, and with it the icon, of the device
+    product_data: DeviceProductData,
+}
+
+impl LightRefresh {
+    /// Bring the saved resources of the light up to date. Nothing is written
+    /// (and no event is sent) for what is up to date already.
+    fn apply(
+        &self,
+        res: &mut Resources,
+        link_device: &ResourceLink,
+        link_light: &ResourceLink,
+    ) -> ApiResult<()> {
+        self.update_product_data(res, link_device, link_light)
+    }
+
+    /// Update the product data, and the icons of the device and the light unless
+    /// the user changed either of them
+    fn update_product_data(
+        &self,
+        res: &mut Resources,
+        link_device: &ResourceLink,
+        link_light: &ResourceLink,
+    ) -> ApiResult<()> {
+        let device = res.get::<Device>(link_device)?;
+        let old_archetype = &device.product_data.product_archetype;
+        let has_default_icon = device.metadata.archetype == *old_archetype
+            && res.get::<Light>(link_light)?.metadata.archetype == *old_archetype;
+
+        let archetype = &self.product_data.product_archetype;
+        if has_default_icon && archetype != old_archetype {
+            log::debug!("Updating the icon of {link_device:?} to {archetype:?}");
+        }
+
+        res.update::<Device>(&link_device.rid, |device| {
+            device.product_data = self.product_data.clone();
+            if has_default_icon {
+                device.metadata.archetype = archetype.clone();
+            }
+        })?;
+        if has_default_icon {
+            res.update::<Light>(&link_light.rid, |light| {
+                light.metadata.archetype = archetype.clone();
+            })?;
+        }
+        Ok(())
     }
 }
 

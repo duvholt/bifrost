@@ -68,21 +68,28 @@ fn make_product_data() -> BTreeMap<&'static str, SimpleProductData<'static>> {
         "915005987601" => SPD::signify("Signe gradient floor", HueSigne, "100b-118").with_gradient(GRADIENT_SIGNE.clone()),
         "929003053301_01" => SPD::signify("Hue Ensis up", PendantLong, "100b-11f"),
         "929003053301_02" => SPD::signify("Hue Ensis down", PendantLong, "100b-11f"),
+        "929003736601_01" => SPD::signify("Hue Datura bottom", CeilingRound, "100b-11f"),
+        "929003736601_02" => SPD::signify("Hue Datura top", CeilingRound, "100b-11f"),
         "929004610402" => SPD::signify("Hue Flux strip light", HueLightstrip, "100b-118").with_gradient(GRADIENT_929004610402.clone()),
         "LCA001" => SPD::signify("Hue color lamp", SultanBulb, "100b-112"),
+        "LCA003" => SPD::signify("Hue color lamp", SultanBulb, "100b-114"),
         "LCA005" => SPD::signify("Hue color lamp", SultanBulb, "100b-114"),
         "LCA007" => SPD::signify("Hue color lamp", SultanBulb, "100b-114"),
+        "LCA009" => SPD::signify("Hue color lamp", SultanBulb, "100b-114"),
         "LCA014" => SPD::signify("Hue color lamp", SultanBulb, "100b-129"),
         "LCA015" => SPD::signify("Hue color lamp", SultanBulb, "100b-129"),
-        "LCB001" => SPD::signify("Hue color downlight", RecessedCeiling, "100b-112"),
+        "LCB001" => SPD::signify("Hue color downlight", FloodBulb, "100b-112"),
         "LCB002" => SPD::signify("Hue color downlight", RecessedCeiling, "100b-114"),
+        "LCD006" => SPD::signify("Hue color downlight", RecessedCeiling, "100b-114"),
         "LCD007" => SPD::signify("Hue color downlight", RecessedCeiling, "100b-114"),
+        "LCE001" => SPD::signify("Hue color candle", CandleBulb, "100b-114"),
         "LCE002" => SPD::signify("Hue color candle", CandleBulb, "100b-114"),
         "LCG002" => SPD::signify("Hue color spot", SpotBulb, "100b-114"),
         "LCT007" => SPD::signify("Hue color lamp", SultanBulb, "100b-104"),
         "LCT014" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
         "LCT015" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
         "LCT016" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
+        "LCT024" => SPD::signify("Hue play", HuePlay, "100b-10e"),
         "LCX001" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX001.clone()),
         "LCX002" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX002.clone()),
         "LCX003" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX003.clone()),
@@ -165,6 +172,11 @@ mod tests {
             product_archetype("LCX001").unwrap(),
             DeviceArchetype::HueLightstripTv
         );
+    }
+
+    #[test]
+    fn unknown_models_have_no_platform_type() {
+        assert_eq!(hardware_platform_type("does-not-exist"), None);
     }
 
     #[test]
