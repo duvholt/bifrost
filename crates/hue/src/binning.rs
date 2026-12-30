@@ -19,8 +19,11 @@ pub enum SegmentBinning {
     RoomThirds,
 }
 
-/// The room spans from -1 to 1 on each axis, so this is the edge of the middle third
-const THIRD: f64 = 1.0 / 3.0;
+/// The edge of the middle third of the room, which spans from -1 to 1 on each axis
+///
+/// It is slightly less than a third, as a real Hue bridge counts a segment at
+/// exactly a third as outside of it, and rounding can put it just below.
+const THIRD: f64 = 1.0 / 3.0 - 1e-6;
 
 /// The top row has an extra column between the center and the side. These cutoffs
 /// are estimates: the midpoints of the ranges they were measured to be in
@@ -126,6 +129,36 @@ mod tests {
             for (x, column) in [(-0.491, -0.8), (-0.163, 0.0), (0.032, 0.0), (0.742, 0.8)] {
                 assert_snaps((x, -1.0, z), (column, -0.8, 0.0));
             }
+        }
+    }
+
+    /// Placements of a Flux Ultra (929004276702) on a real Hue bridge, where
+    /// segment 4 is at exactly a third of the room
+    #[test]
+    fn a_segment_at_exactly_a_third_is_in_the_outer_third() {
+        for (start, end, want) in [
+            (
+                Position::new(-1.0, 1.0, -1.0),
+                Position::new(1.0, 1.0, 0.2),
+                Position::new(0.4, 0.8, 0.0),
+            ),
+            (
+                Position::new(0.0, 1.0, -0.9),
+                Position::new(0.6, -1.0, 0.6),
+                Position::new(0.8, -0.8, 0.0),
+            ),
+        ] {
+            let snapped: Vec<_> = Position::spread(&start, &end, 7)
+                .iter()
+                .map(room_thirds)
+                .collect();
+
+            // the bridge groups the segments as 0-2, 3 and 4-6
+            assert_eq!(snapped[4], want);
+            assert_eq!(snapped[0..3], vec![snapped[0].clone(); 3]);
+            assert_eq!(snapped[4..7], vec![want; 3]);
+            assert_ne!(snapped[3], snapped[0]);
+            assert_ne!(snapped[3], snapped[4]);
         }
     }
 }
