@@ -691,7 +691,8 @@ impl Z2mBackend {
         drop(lock);
 
         if let Some(target) = targets.first() {
-            let mut es = EntStream::new(self.counter, target, addrs, channels);
+            let chunk_size = self.server.streaming_chunk_size;
+            let mut es = EntStream::new(self.counter, target, addrs, channels, chunk_size);
 
             // hack: This diverges from the observed behavior of the Hue bridge.
             // The real fix is to persist the latest value of the entertainment counter,

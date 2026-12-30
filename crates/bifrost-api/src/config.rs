@@ -1,5 +1,8 @@
 use std::net::{Ipv4Addr, SocketAddr};
-use std::{collections::BTreeMap, num::NonZeroU32};
+use std::{
+    collections::BTreeMap,
+    num::{NonZeroU32, NonZeroUsize},
+};
 
 use camino::Utf8PathBuf;
 use hue::api::GroupArchetype;
@@ -46,6 +49,7 @@ pub struct Z2mServer {
     pub group_prefix: Option<String>,
     pub disable_tls_verify: Option<bool>,
     pub streaming_fps: Option<NonZeroU32>,
+    pub streaming_chunk_size: Option<NonZeroUsize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -130,5 +134,34 @@ impl Z2mServer {
 impl Client {
     pub async fn config(&self) -> BifrostResult<AppConfig> {
         self.get("config").await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use super::Z2mServer;
+
+    #[test]
+    fn streaming_chunk_size_is_left_to_the_default_unless_configured() {
+        let server: Z2mServer = serde_json::from_str(r#"{"url": "ws://z2m:8080/api"}"#).unwrap();
+        assert_eq!(server.streaming_chunk_size, None);
+    }
+
+    #[test]
+    fn streaming_chunk_size_can_be_configured() {
+        let server: Z2mServer =
+            serde_json::from_str(r#"{"url": "ws://z2m:8080/api", "streaming_chunk_size": 4}"#)
+                .unwrap();
+        assert_eq!(server.streaming_chunk_size.map(NonZeroUsize::get), Some(4));
+    }
+
+    #[test]
+    fn streaming_chunk_size_cannot_be_zero() {
+        let server = serde_json::from_str::<Z2mServer>(
+            r#"{"url": "ws://z2m:8080/api", "streaming_chunk_size": 0}"#,
+        );
+        assert!(server.is_err());
     }
 }
