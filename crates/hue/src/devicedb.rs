@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use crate::api::{DeviceArchetype, DeviceProductData};
 use crate::gradient::{
     GRADIENT_929004610402, GRADIENT_LCX001, GRADIENT_LCX002, GRADIENT_LCX003, GRADIENT_LCX005,
-    GradientProductData,
+    GRADIENT_SIGNE, GradientProductData,
 };
 
 // This file contains discovered product data from multiple sources,
@@ -64,7 +64,8 @@ fn make_product_data() -> BTreeMap<&'static str, SimpleProductData<'static>> {
     use SimpleProductData as SPD;
 
     maplit::btreemap! {
-        "915005987201" => SPD::signify("Signe gradient floor", HueSigne, "100b-118"),
+        "915005987201" => SPD::signify("Signe gradient floor", HueSigne, "100b-118").with_gradient(GRADIENT_SIGNE.clone()),
+        "915005987601" => SPD::signify("Signe gradient floor", HueSigne, "100b-118").with_gradient(GRADIENT_SIGNE.clone()),
         "929003053301_01" => SPD::signify("Hue Ensis up", PendantLong, "100b-11f"),
         "929003053301_02" => SPD::signify("Hue Ensis down", PendantLong, "100b-11f"),
         "929004610402" => SPD::signify("Hue Flux strip light", HueLightstrip, "100b-118").with_gradient(GRADIENT_929004610402.clone()),
@@ -148,8 +149,10 @@ pub fn gradient_product_data(model_id: &str) -> GradientProductData {
 
 #[cfg(test)]
 mod tests {
-    use crate::api::DeviceArchetype;
-    use crate::devicedb::{hardware_platform_type, product_archetype, product_data};
+    use crate::api::{DeviceArchetype, OrientationType};
+    use crate::devicedb::{
+        gradient_product_data, hardware_platform_type, product_archetype, product_data,
+    };
 
     #[test]
     fn lookup_spf() {
@@ -167,5 +170,50 @@ mod tests {
     #[test]
     fn lookup_platform_type() {
         assert_eq!(hardware_platform_type("LCX001").unwrap(), "100b-118",);
+    }
+
+    fn segments(model_id: &str) -> Vec<(u32, u32)> {
+        gradient_product_data(model_id)
+            .entertainment_segments
+            .iter()
+            .map(|seg| (seg.start, seg.length))
+            .collect()
+    }
+
+    // Channels are made from the segments, with a position each
+    #[test]
+    fn every_gradient_segment_has_a_channel_position() {
+        for (model, data) in super::PRODUCT_DATA.iter() {
+            let Some(gradient) = &data.gradient else {
+                continue;
+            };
+            assert!(
+                gradient.entertainment_channel_positions.len()
+                    >= gradient.entertainment_segments.len(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn segments_cover_all_pixels_without_overlap() {
+        for model in ["LCX003", "915005987201", "915005987601"] {
+            let mut next = 0;
+            for (start, length) in segments(model) {
+                assert_eq!(start, next, "{model}");
+                next = start + length;
+            }
+            assert_eq!(next, gradient_product_data(model).pixel_count, "{model}");
+        }
+    }
+
+    // Deliberate: a real Hue bridge reports the LCX003 as not configurable (see
+    // `GRADIENT_LCX003`), but Bifrost leaves the orientation of gradient lights
+    // other than the Signe to the user
+    #[test]
+    fn other_gradient_lights_stay_configurable() {
+        let config = gradient_product_data("LCX003").content_configuration;
+        assert_eq!(config.orientation, OrientationType::Horizontal);
+        assert!(config.configurable);
     }
 }

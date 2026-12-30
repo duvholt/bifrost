@@ -9,9 +9,9 @@ use hue::api::{
     ContentConfigurationOrientation, ContentConfigurationStatusType, Device, DeviceArchetype,
     DeviceProductData, Entertainment, EntertainmentSegment, EntertainmentSegments, GroupArchetype,
     GroupMetadata, GroupedLight, Light, LightEffects, LightEffectsV2, LightMetadata,
-    LightTimedEffect, LightTimedEffects, Metadata, OrderType, OrientationType, RType, Resource,
-    ResourceLink, Room, Scene, SceneActive, SceneMetadata, SceneRecall, SceneStatus, Stub, Taurus,
-    ZigbeeConnectivity, ZigbeeConnectivityStatus, Zone,
+    LightTimedEffect, LightTimedEffects, Metadata, RType, Resource, ResourceLink, Room, Scene,
+    SceneActive, SceneMetadata, SceneRecall, SceneStatus, Stub, Taurus, ZigbeeConnectivity,
+    ZigbeeConnectivityStatus, Zone,
 };
 use hue::devicedb::gradient_product_data;
 use hue::scene_icons;
@@ -95,15 +95,16 @@ impl Z2mBackend {
         }
 
         if gradient.is_some() {
+            let config = gradient_product_data.content_configuration;
             light.content_configuration = Some(ContentConfiguration {
                 orientation: Some(ContentConfigurationOrientation {
-                    configurable: true,
-                    orientation: OrientationType::Horizontal,
+                    configurable: config.configurable,
+                    orientation: config.orientation,
                     status: ContentConfigurationStatusType::Set,
                 }),
                 order: Some(ContentConfigurationOrder {
-                    configurable: true,
-                    order: OrderType::Forward,
+                    configurable: config.configurable,
+                    order: config.order,
                     status: ContentConfigurationStatusType::Set,
                 }),
             });
