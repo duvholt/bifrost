@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use hue::api::{
-    Device, DeviceArchetype, DeviceProductData, Light, LightMetadata, Metadata, RType, Resource,
-    ResourceLink,
+    Device, DeviceArchetype, DeviceProductData, Light, LightEffect, LightEffects, LightEffectsV2,
+    LightMetadata, LightTimedEffects, Metadata, RType, Resource, ResourceLink,
 };
+use hue::devicedb::hue_effects;
 use serde_json::json;
 use z2m::api::IeeeAddress;
 
@@ -163,6 +164,27 @@ async fn an_icon_chosen_after_a_refresh_is_kept_by_the_next_one() -> TestResult<
     Ok(())
 }
 
+/// The strip, as a light that Z2M reports with the manufacturer "Philips" (as it
+/// does for the Hue Signe)
+fn philips_strip() -> Z2mDeviceFixture {
+    let mut device = strip();
+    device.bridge_device["manufacturer"] = json!("Philips");
+    device
+}
+
+/// The strip, reported as another model of Hue light
+fn strip_of_model(model_id: &str) -> Z2mDeviceFixture {
+    let mut device = strip();
+    device.bridge_device["model_id"] = json!(model_id);
+    device
+}
+
+/// The effects that the device database lists for a Hue color lamp (LCT016), which
+/// offers some of the effects
+fn lct016_effects() -> &'static [LightEffect] {
+    hue_effects("LCT016").effects
+}
+
 async fn strip_light(bridge: &TestBridge, owner: &ResourceLink) -> TestResult<Light> {
     let lights = bridge
         .hue_client
@@ -173,6 +195,142 @@ async fn strip_light(bridge: &TestBridge, owner: &ResourceLink) -> TestResult<Li
         .find(|light| &light.owner == owner)
         .map(|light| *light)
         .expect("the light is there"))
+}
+
+/// A light that an earlier version saved for the strip, without effects
+fn saved_strip_light() -> TestResult<Light> {
+    let device_link = RType::Device.deterministic(&strip_ieee()?);
+    Ok(Light::new(
+        device_link,
+        LightMetadata::new(DeviceArchetype::HueLightstrip, "strip"),
+    ))
+}
+
+/// A light with all the effects, and the effect that is running (if any)
+fn with_all_effects(mut light: Light, running: LightEffect) -> Light {
+    light.effects = Some(LightEffects {
+        status: running,
+        ..LightEffects::all()
+    });
+    light.effects_v2 = Some(LightEffectsV2::all());
+    light.timed_effects = Some(LightTimedEffects::all());
+    light
+}
+
+/// Start a bridge with the given strip paired, and the light that an earlier
+/// version saved for it, if any
+async fn start_with_strip(
+    device: Z2mDeviceFixture,
+    saved_light: Option<Light>,
+) -> TestResult<TestBridge> {
+    let light_link = RType::Light.deterministic(&strip_ieee()?);
+
+    let mut bridge = TestBridge::start_with_seed(
+        Z2mFixture::new()
+            .with_group(Z2mGroupFixture::new(&ROOM).with_member(&device))
+            .with_device(device)
+            .into_state(),
+        |resources| {
+            if let Some(light) = saved_light {
+                resources.add(&light_link, Resource::Light(Box::new(light)))?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    // the room is added after the lights, so the lights have been imported
+    bridge.wait_for_room(&ROOM).await?;
+    Ok(bridge)
+}
+
+/// Lights that the device database does not have are Hue lights when Z2M reports
+/// them as "Philips", the name of Signify before 2018
+#[tokio::test]
+async fn unlisted_lights_reported_as_philips_get_hue_effects() -> TestResult<()> {
+    let device_link = RType::Device.deterministic(&strip_ieee()?);
+    let mut strip = philips_strip();
+    strip.bridge_device["model_id"] = json!("not in the device database");
+
+    let bridge = start_with_strip(strip, None).await?;
+
+    let device: Device = bridge.hue_client.get_resource(device_link).await?;
+    assert!(device.product_data.certified);
+    let light = strip_light(&bridge, &device_link).await?;
+    assert_eq!(light.effects, Some(LightEffects::all()));
+    assert_eq!(light.effects_v2, Some(LightEffectsV2::all()));
+    assert_eq!(light.timed_effects, Some(LightTimedEffects::all()));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn lights_get_the_effects_that_a_real_bridge_lists_for_their_model() -> TestResult<()> {
+    let device_link = RType::Device.deterministic(&strip_ieee()?);
+
+    // a Hue color lamp: some of the effects, and no timed effects
+    let bridge = start_with_strip(strip_of_model("LCT016"), None).await?;
+
+    let light = strip_light(&bridge, &device_link).await?;
+    assert_eq!(
+        light.effects,
+        Some(LightEffects::with_values(lct016_effects()))
+    );
+    assert_eq!(
+        light.effects_v2,
+        Some(LightEffectsV2::with_values(lct016_effects()))
+    );
+    assert!(light.timed_effects.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_effects_are_refreshed_to_those_of_the_model() -> TestResult<()> {
+    let device_link = RType::Device.deterministic(&strip_ieee()?);
+
+    // saved by an earlier version, which gave this light no effects
+    let bridge = start_with_strip(philips_strip(), Some(saved_strip_light()?)).await?;
+    let light = strip_light(&bridge, &device_link).await?;
+    assert_eq!(light.effects, Some(LightEffects::all()));
+    assert_eq!(light.effects_v2, Some(LightEffectsV2::all()));
+    assert_eq!(light.timed_effects, Some(LightTimedEffects::all()));
+
+    // saved by an earlier version, which gave every Hue light all effects
+    let saved = with_all_effects(saved_strip_light()?, LightEffect::NoEffect);
+
+    let bridge = start_with_strip(strip_of_model("LCT024"), Some(saved.clone())).await?;
+    let light = strip_light(&bridge, &device_link).await?;
+    assert!(light.effects.is_none());
+    assert!(light.effects_v2.is_none());
+    assert!(light.timed_effects.is_none());
+
+    let bridge = start_with_strip(strip_of_model("LCT016"), Some(saved)).await?;
+    let light = strip_light(&bridge, &device_link).await?;
+    assert_eq!(
+        light.effects,
+        Some(LightEffects::with_values(lct016_effects()))
+    );
+    assert_eq!(
+        light.effects_v2,
+        Some(LightEffectsV2::with_values(lct016_effects()))
+    );
+    assert!(light.timed_effects.is_none());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_effect_that_is_running_is_kept_by_the_refresh() -> TestResult<()> {
+    let device_link = RType::Device.deterministic(&strip_ieee()?);
+
+    // saved with the effects of its model, and an effect that is running
+    let saved = with_all_effects(saved_strip_light()?, LightEffect::Candle);
+    let bridge = start_with_strip(philips_strip(), Some(saved)).await?;
+
+    let light = strip_light(&bridge, &device_link).await?;
+    assert_eq!(light.effects.map(|fx| fx.status), Some(LightEffect::Candle));
+
+    Ok(())
 }
 
 /// Z2M sends the list of its devices again whenever it changes. Importing it

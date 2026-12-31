@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use crate::api::{DeviceArchetype, DeviceProductData};
+use crate::api::{DeviceArchetype, DeviceProductData, LightEffect, LightTimedEffect};
 use crate::gradient::{
     GRADIENT_929004610402, GRADIENT_LCX001, GRADIENT_LCX002, GRADIENT_LCX003, GRADIENT_LCX005,
     GRADIENT_SIGNE, GradientProductData,
@@ -17,6 +17,53 @@ use crate::gradient::{
 // provide more realistic API data, even when certain information is not
 // available from the backend (zigbee2mqtt).
 
+/// The effects that a Hue light offers, as a real Hue bridge lists them. A list
+/// that is empty means that the light does not offer that kind of effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HueEffects {
+    pub effects: &'static [LightEffect],
+    pub timed_effects: &'static [LightTimedEffect],
+}
+
+impl HueEffects {
+    /// All the effects that Bifrost knows, which most of the Hue lights offer
+    pub const ALL: Self = Self {
+        effects: &LightEffect::ALL,
+        timed_effects: &LightTimedEffect::ALL,
+    };
+
+    pub const NONE: Self = Self {
+        effects: &[],
+        timed_effects: &[],
+    };
+
+    #[must_use]
+    pub const fn has_effects(&self) -> bool {
+        !self.effects.is_empty()
+    }
+
+    #[must_use]
+    pub const fn has_timed_effects(&self) -> bool {
+        !self.timed_effects.is_empty()
+    }
+}
+
+/// The effects of the Hue color lamp LCT016, as listed by a real Hue bridge (with
+/// the lamp on software 1.116.12): seven of the effects, and no timed effects.
+/// The lamp ignores the others.
+const LCT016_EFFECTS: HueEffects = HueEffects {
+    effects: &[
+        LightEffect::NoEffect,
+        LightEffect::Candle,
+        LightEffect::Fire,
+        LightEffect::Prism,
+        LightEffect::Sparkle,
+        LightEffect::Opal,
+        LightEffect::Glisten,
+    ],
+    timed_effects: &[],
+};
+
 #[derive(Debug, Clone)]
 pub struct SimpleProductData<'a> {
     pub model_id: Option<&'a str>,
@@ -25,6 +72,8 @@ pub struct SimpleProductData<'a> {
     pub product_archetype: DeviceArchetype,
     pub hardware_platform_type: Option<&'a str>,
     pub gradient: Option<GradientProductData>,
+    /// The effects that a Hue light offers
+    pub effects: HueEffects,
 }
 
 impl<'a> SimpleProductData<'a> {
@@ -42,7 +91,13 @@ impl<'a> SimpleProductData<'a> {
             product_archetype,
             hardware_platform_type: Some(hardware_platform_type),
             gradient: None,
+            effects: HueEffects::ALL,
         }
+    }
+
+    #[must_use]
+    pub fn with_effects(self, effects: HueEffects) -> Self {
+        Self { effects, ..self }
     }
 
     #[must_use]
@@ -88,8 +143,8 @@ fn make_product_data() -> BTreeMap<&'static str, SimpleProductData<'static>> {
         "LCT007" => SPD::signify("Hue color lamp", SultanBulb, "100b-104"),
         "LCT014" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
         "LCT015" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
-        "LCT016" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c"),
-        "LCT024" => SPD::signify("Hue play", HuePlay, "100b-10e"),
+        "LCT016" => SPD::signify("Hue color lamp", SultanBulb, "100b-10c").with_effects(LCT016_EFFECTS),
+        "LCT024" => SPD::signify("Hue play", HuePlay, "100b-10e").with_effects(HueEffects::NONE),
         "LCX001" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX001.clone()),
         "LCX002" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX002.clone()),
         "LCX003" => SPD::signify("Hue play gradient lightstrip", HueLightstripTv, "100b-118").with_gradient(GRADIENT_LCX003.clone()),
@@ -120,6 +175,7 @@ fn make_product_data() -> BTreeMap<&'static str, SimpleProductData<'static>> {
             product_archetype: UnknownArchetype,
             hardware_platform_type: Some("1144-0"),
             gradient: None,
+            effects: HueEffects::NONE,
         },
         "GreenPower_2" => SPD {
             model_id: Some("FOHSWITCH"),
@@ -128,6 +184,7 @@ fn make_product_data() -> BTreeMap<&'static str, SimpleProductData<'static>> {
             product_archetype: UnknownArchetype,
             hardware_platform_type: None,
             gradient: None,
+            effects: HueEffects::NONE,
         },
     }
 }
@@ -147,6 +204,13 @@ pub fn hardware_platform_type(model_id: &str) -> Option<&'static str> {
     product_data(model_id).and_then(|pd| pd.hardware_platform_type)
 }
 
+/// The effects of a Hue light. Lights that are not in the database, and models
+/// that it has no exception for, are assumed to offer all of them.
+#[must_use]
+pub fn hue_effects(model_id: &str) -> HueEffects {
+    product_data(model_id).map_or(HueEffects::ALL, |pd| pd.effects)
+}
+
 #[must_use]
 pub fn gradient_product_data(model_id: &str) -> GradientProductData {
     product_data(model_id)
@@ -158,7 +222,8 @@ pub fn gradient_product_data(model_id: &str) -> GradientProductData {
 mod tests {
     use crate::api::{DeviceArchetype, OrientationType};
     use crate::devicedb::{
-        gradient_product_data, hardware_platform_type, product_archetype, product_data,
+        HueEffects, gradient_product_data, hardware_platform_type, hue_effects, product_archetype,
+        product_data,
     };
 
     #[test]
@@ -217,6 +282,13 @@ mod tests {
             }
             assert_eq!(next, gradient_product_data(model).pixel_count, "{model}");
         }
+    }
+
+    #[test]
+    fn effects_default_to_all() {
+        // lights that were not seen on a real Hue bridge, and unknown lights
+        assert_eq!(hue_effects("LCX001"), HueEffects::ALL);
+        assert_eq!(hue_effects("does-not-exist"), HueEffects::ALL);
     }
 
     // Deliberate: a real Hue bridge reports the LCX003 as not configurable (see

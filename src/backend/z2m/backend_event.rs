@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use bifrost_api::backend::{BackendRequest, DeleteReply, RequestReply};
 use hue::api::{
-    BridgeHome, ColorTemperatureUpdate, DimmingDeltaAction, Entertainment,
+    BridgeHome, ColorTemperatureUpdate, Device, DimmingDeltaAction, Entertainment,
     EntertainmentConfiguration, Group, GroupedLight, GroupedLightUpdate, Light,
     LightEffectsV2Update, LightUpdate, RType, Resource, ResourceLink, Room, RoomNew, RoomUpdate,
     Scene, SceneActive, SceneStatus, SceneStatusEnum, SceneUpdate, ZigbeeDeviceDiscoveryUpdate,
@@ -110,13 +110,14 @@ impl Z2mBackend {
             return Ok(());
         };
 
-        let hue_effects = self
-            .state
-            .lock()
-            .await
-            .get::<Light>(link)?
-            .effects
-            .is_some();
+        // Lights that are certified Hue lights are updated with the Hue-specific
+        // command. This does not depend on the effects that a light offers, as
+        // some Hue lights (like the Hue play) offer none.
+        let hue_specific = {
+            let lock = self.state.lock().await;
+            let owner = lock.get::<Light>(link)?.owner;
+            lock.get::<Device>(&owner)?.product_data.certified
+        };
 
         let mut payload: Option<DeviceUpdate> = None;
 
@@ -140,7 +141,7 @@ impl Z2mBackend {
             });
         }
 
-        if !hue_effects {
+        if !hue_specific {
             /* send generic light update */
             let transition = upd
                 .dynamics
@@ -182,8 +183,8 @@ impl Z2mBackend {
             z2mws.send_update(topic, &payload).await?;
         }
 
-        /* if supported send hue-specific effects update */
-        if hue_effects {
+        /* if supported send hue-specific update */
+        if hue_specific {
             let hz = Self::make_hue_specific_update(upd)?;
 
             if !hz.is_empty() {

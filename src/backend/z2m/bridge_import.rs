@@ -8,12 +8,12 @@ use hue::api::{
     BridgeHome, Button, ContentConfiguration, ContentConfigurationOrder,
     ContentConfigurationOrientation, ContentConfigurationStatusType, Device, DeviceArchetype,
     DeviceProductData, Entertainment, EntertainmentSegment, EntertainmentSegments, GroupArchetype,
-    GroupMetadata, GroupedLight, Light, LightEffects, LightEffectsV2, LightMetadata,
+    GroupMetadata, GroupedLight, Light, LightEffect, LightEffects, LightEffectsV2, LightMetadata,
     LightTimedEffect, LightTimedEffects, Metadata, RType, Resource, ResourceLink, Room, Scene,
     SceneActive, SceneMetadata, SceneRecall, SceneStatus, Stub, Taurus, ZigbeeConnectivity,
     ZigbeeConnectivityStatus, Zone,
 };
-use hue::devicedb::gradient_product_data;
+use hue::devicedb::{HueEffects, gradient_product_data, hue_effects};
 use hue::scene_icons;
 use z2m::api::ExposeLight;
 use z2m::convert::{
@@ -44,8 +44,12 @@ impl Z2mBackend {
         let product_data = DeviceProductData::guess_from_device(apidev);
         let metadata = LightMetadata::new(product_data.product_archetype.clone(), name);
 
-        let effects =
-            apidev.manufacturer.as_deref() == Some(DeviceProductData::SIGNIFY_MANUFACTURER_NAME);
+        // Hue lights get the effects of their model, other lights none
+        let effects = if product_data.certified {
+            hue_effects(&product_data.model_id)
+        } else {
+            HueEffects::NONE
+        };
         let gradient = apidev.expose_gradient();
         let gradient_product_data = gradient_product_data(&product_data.model_id);
 
@@ -83,15 +87,13 @@ impl Z2mBackend {
         });
         log::trace!("Detected gradient support: {:?}", &light.gradient);
 
-        if effects {
-            log::trace!("Detected Hue light: enabling effects");
-            light.effects = Some(LightEffects::all());
-            light.effects_v2 = Some(LightEffectsV2::all());
-            light.timed_effects = Some(LightTimedEffects {
-                status_values: Vec::from(LightTimedEffect::ALL),
-                status: LightTimedEffect::NoEffect,
-                effect_values: Vec::from(LightTimedEffect::ALL),
-            });
+        if effects.has_effects() {
+            log::trace!("Detected Hue light: enabling effects ({effects:?})");
+            light.effects = Some(LightEffects::with_values(effects.effects));
+            light.effects_v2 = Some(LightEffectsV2::with_values(effects.effects));
+        }
+        if effects.has_timed_effects() {
+            light.timed_effects = Some(LightTimedEffects::with_values(effects.timed_effects));
         }
 
         if gradient.is_some() {
@@ -160,6 +162,9 @@ impl Z2mBackend {
 
         let refresh = LightRefresh {
             product_data: dev.product_data.clone(),
+            effects: light.effects.clone(),
+            effects_v2: light.effects_v2.clone(),
+            timed_effects: light.timed_effects.clone(),
         };
 
         let mut res = self.state.lock().await;
@@ -174,9 +179,9 @@ impl Z2mBackend {
         res.add(&link_zigcon, Resource::ZigbeeConnectivity(zigcon))?;
 
         // A light that an earlier run saved is kept as it is. Bring up to date what
-        // that run may have saved differently: the product data and the icon. The
-        // gradient segments and the other entertainment data stay as saved, as
-        // entertainment areas are built from them.
+        // that run may have saved differently: the product data, the icon, and
+        // the effects. The gradient segments and the other entertainment data stay
+        // as saved, as entertainment areas are built from them.
         refresh.apply(&mut res, &link_device, &link_light)?;
         drop(res);
 
@@ -481,11 +486,15 @@ impl Z2mBackend {
 }
 
 /// What this version derives for a light, which is used to bring up to date the
-/// product data and icon of a light that an earlier version saved.
+/// product data, icon and effects of a light that an earlier version saved.
 /// Nothing else is refreshed (see `add_light`).
 struct LightRefresh {
     /// The product data, and with it the icon, of the device
     product_data: DeviceProductData,
+    /// The effects of the light, as this version creates them
+    effects: Option<LightEffects>,
+    effects_v2: Option<LightEffectsV2>,
+    timed_effects: Option<LightTimedEffects>,
 }
 
 impl LightRefresh {
@@ -497,7 +506,8 @@ impl LightRefresh {
         link_device: &ResourceLink,
         link_light: &ResourceLink,
     ) -> ApiResult<()> {
-        self.update_product_data(res, link_device, link_light)
+        self.update_product_data(res, link_device, link_light)?;
+        self.update_effects(res, link_light)
     }
 
     /// Update the product data, and the icons of the device and the light unless
@@ -530,6 +540,60 @@ impl LightRefresh {
             })?;
         }
         Ok(())
+    }
+
+    /// Update the effects that the light offers. A running effect is kept if the
+    /// list of effects is unchanged. If a whole field is removed, no event is
+    /// sent for it, so the Hue app only notices when it reads the light again.
+    fn update_effects(&self, res: &mut Resources, link_light: &ResourceLink) -> ApiResult<()> {
+        let offered = OfferedEffects::new(
+            self.effects.as_ref(),
+            self.effects_v2.as_ref(),
+            self.timed_effects.as_ref(),
+        );
+        if OfferedEffects::from(res.get::<Light>(link_light)?) == offered {
+            return Ok(());
+        }
+
+        log::debug!("Updating the effects of {link_light:?}");
+        res.update::<Light>(&link_light.rid, |light| {
+            light.effects.clone_from(&self.effects);
+            light.effects_v2.clone_from(&self.effects_v2);
+            light.timed_effects.clone_from(&self.timed_effects);
+        })
+    }
+}
+
+/// The effects that a light lists as the ones it offers: those of `effects`,
+/// `effects_v2` and `timed_effects`, if it has them
+#[derive(PartialEq)]
+struct OfferedEffects<'a> {
+    effects: Option<&'a [LightEffect]>,
+    effects_v2: Option<&'a [LightEffect]>,
+    timed_effects: Option<&'a [LightTimedEffect]>,
+}
+
+impl<'a> OfferedEffects<'a> {
+    fn new(
+        effects: Option<&'a LightEffects>,
+        effects_v2: Option<&'a LightEffectsV2>,
+        timed_effects: Option<&'a LightTimedEffects>,
+    ) -> Self {
+        Self {
+            effects: effects.map(|fx| fx.effect_values.as_slice()),
+            effects_v2: effects_v2.map(|fx| fx.action.effect_values.as_slice()),
+            timed_effects: timed_effects.map(|fx| fx.effect_values.as_slice()),
+        }
+    }
+}
+
+impl<'a> From<&'a Light> for OfferedEffects<'a> {
+    fn from(light: &'a Light) -> Self {
+        Self::new(
+            light.effects.as_ref(),
+            light.effects_v2.as_ref(),
+            light.timed_effects.as_ref(),
+        )
     }
 }
 
