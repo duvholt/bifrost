@@ -2,22 +2,25 @@ use bifrost::backend::z2m::Z2mServiceTemplate;
 use bifrost::config::AppConfig;
 use bifrost::resource::Resources;
 use bifrost::server::{self, Protocol, appstate::AppState, http::HttpServer};
+use bifrost_api::backend::BackendRequest;
 use hue::api::{
     Group, RType, Resource, ResourceLink, ResourceRecord, Room, ZigbeeConnectivity, Zone,
 };
 use hue::event::{Event, EventBlock};
+use hue::stream::HueStreamLightsV2;
 use memory2mqtt::service::M2mMode;
 use serde_json::Value;
 use serde_json::json;
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{collections::BTreeMap, net::TcpListener, path::PathBuf};
 use svc::error::SvcResult;
 use svc::manager::{ServiceManager, SvmClient};
 use svc::serviceid::ServiceId;
 use tokio::sync::broadcast::{self, Receiver};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 use url::Url;
@@ -35,6 +38,7 @@ pub struct TestBridge {
     pub hue_client: HueClient,
     pub z2m: TestZ2m,
     pub clock: TestClock,
+    res: Arc<Mutex<Resources>>,
     hue_events: Receiver<Vec<EventBlock>>,
     received_hue_events: Vec<Event>,
 }
@@ -113,17 +117,35 @@ impl TestBridge {
         z2m_state: BTreeMap<String, Value>,
         seed: impl FnOnce(&mut Resources) -> TestResult<()>,
     ) -> TestResult<Self> {
-        Self::start_interal(BTreeMap::from([("test".to_string(), z2m_state)]), seed).await
+        Self::start_interal(
+            BTreeMap::from([("test".to_string(), z2m_state)]),
+            |_| {},
+            seed,
+        )
+        .await
+    }
+
+    pub async fn start_with_config(
+        z2m_state: BTreeMap<String, Value>,
+        configure: impl FnOnce(&mut AppConfig),
+    ) -> TestResult<Self> {
+        Self::start_interal(
+            BTreeMap::from([("test".to_string(), z2m_state)]),
+            configure,
+            |_| Ok(()),
+        )
+        .await
     }
 
     pub async fn start_backends(
         z2m_states: BTreeMap<String, BTreeMap<String, Value>>,
     ) -> TestResult<Self> {
-        Self::start_interal(z2m_states, |_| Ok(())).await
+        Self::start_interal(z2m_states, |_| {}, |_| Ok(())).await
     }
 
     async fn start_interal(
         z2m_states: BTreeMap<String, BTreeMap<String, Value>>,
+        configure: impl FnOnce(&mut AppConfig),
         seed: impl FnOnce(&mut Resources) -> TestResult<()>,
     ) -> TestResult<Self> {
         let workdir = Self::create_workdir()?;
@@ -141,7 +163,8 @@ impl TestBridge {
             .iter()
             .map(|(name, service)| (name.clone(), service.config.listen))
             .collect();
-        let config = Self::create_appconfig(http_address, z2m_addresses, &workdir)?;
+        let mut config = Self::create_appconfig(http_address, z2m_addresses, &workdir)?;
+        configure(&mut config);
 
         let (svc_manager, manager_future) = ServiceManager::spawn();
         let (behavior_trigger_tx, behavior_trigger_rx) = mpsc::channel(16);
@@ -194,9 +217,19 @@ impl TestBridge {
             hue_client,
             z2m: test_z2m,
             clock,
+            res: appstate.res.clone(),
             hue_events: events_receiver,
             received_hue_events: Vec::new(),
         })
+    }
+
+    /// Send a frame of an entertainment stream, as if it came from a client
+    pub async fn send_entertainment_frame(&self, frame: HueStreamLightsV2) -> TestResult<()> {
+        self.res
+            .lock()
+            .await
+            .backend_request(BackendRequest::EntertainmentFrame(frame))?;
+        Ok(())
     }
 
     fn create_workdir() -> TestResult<PathBuf> {

@@ -261,6 +261,14 @@ pub mod hue {
         Z2mDeviceFixture::new(device_id, json_file("hue/play_gradient_lightstrip.json"))
     }
 
+    /// Not a dump of a real device: a gradient light with the model id of a Signe
+    #[must_use]
+    pub fn signe_gradient_floor(device_id: &FixtureDevice) -> Z2mDeviceFixture {
+        let mut light = play_gradient_lightstrip(device_id);
+        light.bridge_device["model_id"] = "915005987601".into();
+        light
+    }
+
     #[must_use]
     pub fn dimmer_switch(device_id: &FixtureDevice) -> Z2mDeviceFixture {
         Z2mDeviceFixture::new(device_id, json_file("hue/dimmer_switch_gen1.json"))

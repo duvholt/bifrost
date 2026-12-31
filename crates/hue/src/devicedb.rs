@@ -157,6 +157,7 @@ pub fn gradient_product_data(model_id: &str) -> GradientProductData {
 #[cfg(test)]
 mod tests {
     use crate::api::{DeviceArchetype, OrientationType};
+    use crate::binning::SegmentBinning;
     use crate::devicedb::{
         gradient_product_data, hardware_platform_type, product_archetype, product_data,
     };
@@ -205,6 +206,20 @@ mod tests {
                 "{model}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_signe_models_have_binned_segments() {
+        let mut binned: Vec<_> = super::PRODUCT_DATA
+            .keys()
+            .copied()
+            .filter(|model| {
+                gradient_product_data(model).segment_binning != SegmentBinning::PerSegment
+            })
+            .collect();
+        binned.sort_unstable();
+
+        assert_eq!(binned, ["915005987201", "915005987601"]);
     }
 
     #[test]

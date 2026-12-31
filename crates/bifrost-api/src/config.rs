@@ -35,6 +35,12 @@ pub struct BridgeConfig {
 pub struct BifrostConfig {
     pub state_file: Utf8PathBuf,
     pub cert_file: Utf8PathBuf,
+    #[serde(default = "default_segment_binning")]
+    pub entertainment_segment_binning: bool,
+}
+
+const fn default_segment_binning() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
